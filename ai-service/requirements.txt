@@ -1,0 +1,26 @@
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+pydantic>=2.9.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+python-multipart>=0.0.12
+
+# Document extraction
+pymupdf>=1.24.10
+python-docx>=1.1.2
+
+# NLP & ML
+spacy>=3.7.5,<3.9.0
+sentence-transformers>=3.3.0
+transformers>=4.46.0
+scikit-learn>=1.5.2
+faiss-cpu>=1.9.0
+numpy>=1.26.4,<3.0.0
+neo4j>=5.27.0
+
+# Optional OCR (install tesseract-ocr system package if enabled)
+# pytesseract>=0.3.13
+# pillow>=10.4.0
+
+# Testing
+pytest>=8.3.3
+httpx>=0.27.2

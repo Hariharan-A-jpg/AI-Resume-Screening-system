@@ -1,0 +1,174 @@
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    container_name: talentiq-prod-web
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: always
+    networks:
+      - talentiq-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/php.Dockerfile
+    container_name: talentiq-prod-backend
+    working_dir: /var/www/html
+    volumes:
+      - ./backend:/var/www/html
+      - ./infrastructure/docker/php.ini:/usr/local/etc/php/conf.d/99-talentiq.ini:ro
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    networks:
+      - talentiq-net
+
+  queue-worker:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/php.Dockerfile
+    container_name: talentiq-prod-queue
+    working_dir: /var/www/html
+    command: php artisan queue:work redis --sleep=3 --tries=3 --timeout=180
+    volumes:
+      - ./backend:/var/www/html
+      - ./infrastructure/docker/php.ini:/usr/local/etc/php/conf.d/99-talentiq.ini:ro
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    networks:
+      - talentiq-net
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/php.Dockerfile
+    container_name: talentiq-prod-scheduler
+    working_dir: /var/www/html
+    command: sh -c "while true; do php artisan schedule:run --no-interaction; sleep 60; done"
+    volumes:
+      - ./backend:/var/www/html
+      - ./infrastructure/docker/php.ini:/usr/local/etc/php/conf.d/99-talentiq.ini:ro
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    networks:
+      - talentiq-net
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: talentiq-prod-ai
+    expose:
+      - "8001"
+    volumes:
+      - faiss-data:/data/faiss
+    env_file:
+      - .env
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    restart: always
+    networks:
+      - talentiq-net
+
+  mysql:
+    image: mysql:8.4
+    container_name: talentiq-prod-mysql
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-talentiq}
+      MYSQL_USER: ${DB_USERNAME:-talentiq}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./infrastructure/docker/mysql-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: always
+    networks:
+      - talentiq-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: talentiq-prod-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: always
+    networks:
+      - talentiq-net
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: talentiq-prod-neo4j
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD}
+      NEO4J_PLUGINS: '[]'
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD} 'RETURN 1' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: always
+    networks:
+      - talentiq-net
+
+volumes:
+  mysql-data:
+  redis-data:
+  faiss-data:
+  neo4j-data:
+
+networks:
+  talentiq-net:
+    driver: bridge
