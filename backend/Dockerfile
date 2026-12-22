@@ -44,6 +44,8 @@ RUN composer dump-autoload --optimize \
 COPY infrastructure/docker/php.ini /usr/local/etc/php/conf.d/99-talentiq.ini
 COPY infrastructure/nginx/paas.conf /etc/nginx/sites-available/default
 COPY infrastructure/docker/supervisord.conf /etc/supervisor/conf.d/talentiq.conf
+COPY infrastructure/docker/render-start.sh /usr/local/bin/render-start.sh
+RUN chmod +x /usr/local/bin/render-start.sh
 
 EXPOSE 8080
-CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/talentiq.conf"]
+CMD ["/usr/local/bin/render-start.sh"]
