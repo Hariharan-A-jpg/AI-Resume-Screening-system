@@ -19,9 +19,9 @@ class BulkDemoDataSeeder extends Seeder
 {
     public function run(): void
     {
-        // Idempotent guard: skip if we already have >= 100 candidates
-        if (Candidate::count() >= 100) {
-            $this->command?->info('BulkDemoDataSeeder skipped: 100+ candidates already exist.');
+        // Idempotent guard: skip only if we already have >= 100 candidates AND >= 240 applications
+        if (Candidate::count() >= 100 && Application::count() >= 240) {
+            $this->command?->info('BulkDemoDataSeeder skipped: 100+ candidates and 240+ applications already exist.');
             return;
         }
 
@@ -191,11 +191,12 @@ class BulkDemoDataSeeder extends Seeder
             $createdCandidates[] = [$cand, $candSkills, $track, $i];
         }
 
-        // 3. Create ~160 Applications & deterministic explainable ScreeningResults across the 12 jobs
+        // 3. Ensure EVERY job has >= 22 Applications & deterministic explainable ScreeningResults (264+ total)
         foreach ($createdCandidates as [$cand, $candSkills, $track, $idx]) {
             $primaryJob = $jobs[$idx % count($jobs)];
-            $secondaryJob = $jobs[($idx + 2) % count($jobs)];
-            $targetJobs = ($idx % 3 === 0) ? [$primaryJob, $secondaryJob] : [$primaryJob];
+            $secondaryJob = $jobs[($idx + 3) % count($jobs)];
+            $tertiaryJob = $jobs[($idx + 6) % count($jobs)];
+            $targetJobs = [$primaryJob, $secondaryJob, $tertiaryJob];
 
             foreach ($targetJobs as $jOffset => $job) {
                 $daysAgo = ($idx + $jOffset * 5) % 29;
@@ -297,6 +298,53 @@ class BulkDemoDataSeeder extends Seeder
         $ranking = app(RankingService::class);
         foreach ($jobs as $job) {
             $ranking->recalculateForJob($job->id);
+        }
+
+        // 4. Seed 25+ Notifications, Recruiter Notes, and Audit Logs so every tab is populated
+        $admin = User::where('email', 'admin@talentiq.local')->first();
+        foreach (array_filter([$recruiter, $admin]) as $recipient) {
+            $existingNotifs = $recipient->notifications()->count();
+            for ($n = $existingNotifs + 1; $n <= 24; $n++) {
+                $recipient->notifications()->create([
+                    'id' => (string) Str::uuid(),
+                    'type' => 'App\Notifications\ScreeningCompleted',
+                    'data' => [
+                        'title' => "Screening Batch #{$n} Completed",
+                        'message' => "AI semantic screening and rank recalculation finished for candidate batch #{$n}.",
+                    ],
+                    'read_at' => $n <= 12 ? now()->subHours($n) : null,
+                    'created_at' => now()->subHours(25 - $n),
+                    'updated_at' => now()->subHours(25 - $n),
+                ]);
+            }
+        }
+
+        if (\App\Models\RecruiterNote::count() < 25) {
+            $sampleApps = Application::where('is_shortlisted', true)->limit(25)->get();
+            foreach ($sampleApps as $sa) {
+                \App\Models\RecruiterNote::firstOrCreate(
+                    ['application_id' => $sa->id, 'author_id' => $recruiter->id],
+                    [
+                        'candidate_id' => $sa->candidate_id,
+                        'content' => 'Verified project experience and core technical stack alignment during recruiter review.',
+                        'is_private' => false,
+                    ]
+                );
+            }
+        }
+
+        if (\App\Models\AuditLog::count() < 25) {
+            for ($a = 1; $a <= 25; $a++) {
+                \App\Models\AuditLog::create([
+                    'user_id' => $recruiter->id,
+                    'action' => $a % 2 === 0 ? 'screening.completed' : 'candidate.shortlisted',
+                    'entity_type' => Job::class,
+                    'entity_id' => $jobs[$a % count($jobs)]->id,
+                    'metadata' => ['batch' => $a, 'engine' => 'TalentIQ Hybrid Engine'],
+                    'ip_address' => '127.0.0.1',
+                    'created_at' => now()->subMinutes(30 - $a),
+                ]);
+            }
         }
 
         $this->command?->info('BulkDemoDataSeeder complete: ' . Candidate::count() . ' total candidates, ' . Job::count() . ' jobs, ' . Application::count() . ' applications.');
