@@ -1,0 +1,75 @@
+services:
+  - type: web
+    name: talentiq-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_NAME
+        value: TalentIQ
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_KEY
+        generateValue: true
+      - key: FRONTEND_URL
+        value: https://frontend-ruby-nine-ybqstbskcc.vercel.app
+      - key: DB_CONNECTION
+        value: mysql
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_DATABASE
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: QUEUE_CONNECTION
+        value: redis
+      - key: CACHE_STORE
+        value: redis
+      - key: REDIS_HOST
+        fromService:
+          type: redis
+          name: talentiq-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: redis
+          name: talentiq-redis
+          property: port
+      - key: AI_SERVICE_URL
+        fromService:
+          type: pserv
+          name: talentiq-ai
+          property: hostport
+      - key: AI_SERVICE_TOKEN
+        sync: false
+
+  - type: pserv
+    name: talentiq-ai
+    runtime: docker
+    dockerfilePath: ./ai-service/Dockerfile
+    dockerContext: ./ai-service
+    plan: standard
+    envVars:
+      - key: AI_SERVICE_TOKEN
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: NEO4J_URI
+        sync: false
+      - key: NEO4J_USER
+        value: neo4j
+      - key: NEO4J_PASSWORD
+        sync: false
+
+  - type: redis
+    name: talentiq-redis
+    plan: starter
+    ipAllowList: []
