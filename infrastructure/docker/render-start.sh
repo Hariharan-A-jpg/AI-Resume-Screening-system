@@ -11,6 +11,7 @@ chmod -R 775 storage bootstrap/cache
 php artisan migrate --force || true
 php artisan db:seed --class=RolePermissionSeeder --force || true
 php artisan db:seed --class=AiModelAndScoringSeeder --force || true
+php artisan db:seed --class=DemoDataSeeder --force || true
 php artisan config:cache || true
 php artisan route:cache || true
 

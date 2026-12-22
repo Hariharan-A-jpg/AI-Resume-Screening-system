@@ -2,6 +2,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Link, useNavigate } from 'react-router-dom';
+import { Shield, Briefcase, UserCheck } from 'lucide-react';
 import { AuthLayout } from '../layouts/AuthLayout';
 import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
@@ -16,6 +17,27 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+const DEMO_ACCOUNTS = [
+  {
+    role: 'Admin',
+    email: 'admin@talentiq.local',
+    password: 'AdminPass!123',
+    icon: Shield,
+  },
+  {
+    role: 'HR / Recruiter',
+    email: 'recruiter@talentiq.local',
+    password: 'RecruiterPass!123',
+    icon: Briefcase,
+  },
+  {
+    role: 'Candidate',
+    email: 'priya.sharma@talentiq.local',
+    password: 'CandidatePass!123',
+    icon: UserCheck,
+  },
+];
+
 export function LoginPage() {
   const { login } = useAuth();
   const { showToast } = useToast();
@@ -24,6 +46,7 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -37,6 +60,11 @@ export function LoginPage() {
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Invalid email or password.'), 'error');
     }
+  }
+
+  function fillDemo(email: string, password: string) {
+    setValue('email', email, { shouldValidate: true });
+    setValue('password', password, { shouldValidate: true });
   }
 
   return (
@@ -75,7 +103,27 @@ export function LoginPage() {
           Sign in
         </Button>
 
-        <p className="text-center text-sm text-[var(--text-secondary)] pt-2">
+        {/* Quick Demo Accounts */}
+        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Quick Demo Login (Click to fill)
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            {DEMO_ACCOUNTS.map(({ role, email, password, icon: Icon }) => (
+              <button
+                key={role}
+                type="button"
+                onClick={() => fillDemo(email, password)}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)]/80 hover:border-violet-400/50 hover:bg-[var(--surface-hover)] px-2 py-2 text-[11px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
+              >
+                <Icon className="h-3.5 w-3.5 text-[var(--accent-cyan)]" />
+                <span>{role}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-center text-sm text-[var(--text-secondary)] pt-1">
           New candidate?{' '}
           <Link to="/register" className="font-medium text-[var(--accent-violet-bright)] hover:underline">
             Create an account
