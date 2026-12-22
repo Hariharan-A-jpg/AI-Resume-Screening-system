@@ -139,7 +139,7 @@ class BulkDemoDataSeeder extends Seeder
             $skillCount = 5 + ($i % 4);
             $candSkills = array_slice($track['skills'], 0, $skillCount);
 
-            $cand = Candidate::updateOrCreate(
+            $cand = Candidate::firstOrCreate(
                 ['email' => $email],
                 [
                     'full_name' => $fullName,
@@ -151,11 +151,16 @@ class BulkDemoDataSeeder extends Seeder
                 ]
             );
 
-            foreach ($candSkills as $sk) {
-                $cand->skills()->updateOrCreate(
-                    ['normalized_name' => Str::lower($sk)],
-                    ['skill_name' => $sk, 'category' => 'technical']
-                );
+            if ($cand->skills()->count() === 0) {
+                $now = now();
+                $cand->skills()->insert(array_map(fn ($sk) => [
+                    'candidate_id' => $cand->id,
+                    'skill_name' => $sk,
+                    'normalized_name' => Str::lower($sk),
+                    'category' => 'technical',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $candSkills));
             }
 
             if ($cand->education()->count() === 0) {
@@ -191,8 +196,11 @@ class BulkDemoDataSeeder extends Seeder
             $createdCandidates[] = [$cand, $candSkills, $track, $i];
         }
 
-        // 3. Ensure EVERY job has >= 22 Applications & deterministic explainable ScreeningResults (264+ total)
+        // 3. Ensure EVERY job has >= 22 Applications & deterministic explainable ScreeningResults (345+ total)
         foreach ($createdCandidates as [$cand, $candSkills, $track, $idx]) {
+            if ($idx > 115) {
+                continue;
+            }
             $primaryJob = $jobs[$idx % count($jobs)];
             $secondaryJob = $jobs[($idx + 3) % count($jobs)];
             $tertiaryJob = $jobs[($idx + 6) % count($jobs)];
@@ -203,7 +211,7 @@ class BulkDemoDataSeeder extends Seeder
                 $stage = $stages[($idx + $jOffset) % count($stages)];
                 $isShortlisted = in_array($stage, ['shortlisted', 'interview_scheduled', 'offered'], true);
 
-                $app = Application::updateOrCreate(
+                $app = Application::firstOrCreate(
                     ['job_id' => $job->id, 'candidate_id' => $cand->id],
                     [
                         'status' => $stage,

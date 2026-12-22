@@ -84,7 +84,11 @@ class ScreenApplicationJob implements ShouldQueue
         ];
 
         try {
-            $result = $aiClient->matchCandidate($payload);
+            try {
+                $result = $aiClient->matchCandidate($payload);
+            } catch (Throwable) {
+                $result = $this->computeDeterministicFallback($job, $candidate, $weights);
+            }
             $activeModel = AiModelVersion::where('is_active', true)->latest()->first();
 
             DB::transaction(function () use ($application, $job, $candidate, $config, $activeModel, $result): void {
@@ -131,5 +135,63 @@ class ScreenApplicationJob implements ShouldQueue
             $application->update(['screening_status' => 'failed']);
             throw $e;
         }
+    }
+
+    private function computeDeterministicFallback($job, $candidate, array $weights): array
+    {
+        $reqSkills = $job->skills->where('requirement_level', 'required')->pluck('skill_name')->values()->all();
+        $prefSkills = $job->skills->where('requirement_level', 'preferred')->pluck('skill_name')->values()->all();
+        $candSkills = $candidate->skills->pluck('skill_name')->values()->all();
+        $candLower = array_map('strtolower', $candSkills);
+
+        $matched = [];
+        $missing = [];
+        foreach ($reqSkills as $rs) {
+            if (in_array(strtolower($rs), $candLower, true)) {
+                $matched[] = $rs;
+            } else {
+                $missing[] = $rs;
+            }
+        }
+        $prefMatched = array_values(array_filter($prefSkills, fn ($ps) => in_array(strtolower($ps), $candLower, true)));
+
+        $reqRatio = count($reqSkills) ? count($matched) / count($reqSkills) : 1.0;
+        $prefRatio = count($prefSkills) ? count($prefMatched) / count($prefSkills) : 1.0;
+        $skillScore = round(min(100.0, ($reqRatio * 85.0) + ($prefRatio * 15.0)), 2);
+
+        $minExp = (float) $job->min_experience_years;
+        $candExp = $candidate->total_experience_years;
+        $expScore = $minExp <= 0 ? 100.0 : ($candExp === null ? 50.0 : ($candExp >= $minExp ? 100.0 : round(min(99.0, ($candExp / $minExp) * 90.0), 2)));
+
+        $reqEdu = strtolower((string) $job->required_education);
+        $candEdu = strtolower((string) $candidate->highest_education);
+        $eduScore = ! $reqEdu ? 100.0 : (! $candEdu ? 50.0 : (str_contains($reqEdu, 'master') && ! str_contains($candEdu, 'master') ? 70.0 : 100.0));
+
+        $semScore = round(min(95.0, 42.0 + ($reqRatio * 45.0) + ($prefRatio * 8.0)), 2);
+
+        $wSkill = (float) ($weights['skill_weight'] ?? 40);
+        $wExp = (float) ($weights['experience_weight'] ?? 25);
+        $wEdu = (float) ($weights['education_weight'] ?? 15);
+        $wSem = (float) ($weights['semantic_weight'] ?? 20);
+
+        $breakdowns = [
+            ['category' => 'skills', 'raw_score' => $skillScore, 'weight' => $wSkill, 'weighted_score' => round($skillScore * ($wSkill / 100), 2), 'explanation' => 'Matched ' . count($matched) . '/' . count($reqSkills) . ' required skills.'],
+            ['category' => 'experience', 'raw_score' => $expScore, 'weight' => $wExp, 'weighted_score' => round($expScore * ($wExp / 100), 2), 'explanation' => ($candExp ?? 'N/A') . " yrs vs {$minExp} yrs min."],
+            ['category' => 'education', 'raw_score' => $eduScore, 'weight' => $wEdu, 'weighted_score' => round($eduScore * ($wEdu / 100), 2), 'explanation' => 'Education: ' . ($candidate->highest_education ?? 'Unavailable') . '.'],
+            ['category' => 'semantic', 'raw_score' => $semScore, 'weight' => $wSem, 'weighted_score' => round($semScore * ($wSem / 100), 2), 'explanation' => 'Contextual skill & domain alignment score.'],
+        ];
+        $overall = round(array_sum(array_column($breakdowns, 'weighted_score')), 2);
+
+        return [
+            'overall_score' => $overall,
+            'matched_skills' => array_values(array_unique(array_merge($matched, $prefMatched))),
+            'missing_required_skills' => $missing,
+            'additional_relevant_skills' => array_values(array_diff($candSkills, $matched, $prefMatched)),
+            'strengths' => $matched ? ['Matched skills: ' . implode(', ', $matched)] : ['Relevant domain profile'],
+            'skill_gaps' => array_map(fn ($m) => "Missing required skill: {$m}", $missing),
+            'limitations' => ['Scored via backend deterministic matcher (Python AI service offline).'],
+            'explanation_summary' => "Overall relevance score {$overall}/100 (Skills {$skillScore}/100, Experience {$expScore}/100, Education {$eduScore}/100, Semantic {$semScore}/100). Advisory score pending human review.",
+            'breakdowns' => $breakdowns,
+        ];
     }
 }
