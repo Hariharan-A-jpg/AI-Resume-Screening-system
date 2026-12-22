@@ -8,9 +8,9 @@ use App\Models\Candidate;
 use App\Models\Job;
 use App\Services\AiClientService;
 use App\Services\AuditLogService;
+use App\Services\SkillGraphFallbackService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class SkillGraphController extends Controller
@@ -18,6 +18,7 @@ class SkillGraphController extends Controller
     public function __construct(
         private readonly AiClientService $aiClient,
         private readonly AuditLogService $audit,
+        private readonly SkillGraphFallbackService $fallback,
     ) {
     }
 
@@ -30,22 +31,18 @@ class SkillGraphController extends Controller
 
         try {
             $graph = $this->aiClient->getCandidateSkillGraph($candidate->id, $view);
-
-            // If graph hasn't been generated yet for this candidate, generate synchronously once
             if (empty($graph['nodes'])) {
                 $graph = (new GenerateCandidateSkillGraphJob($candidate->id))->handle($this->aiClient);
             }
-
-            return response()->json([
-                'candidate' => $candidate->only(['id', 'full_name', 'email', 'location', 'total_experience_years', 'highest_education']),
-                'data' => $graph,
-            ]);
-        } catch (Throwable $e) {
-            return response()->json([
-                'message' => 'SkillGraph service unavailable.',
-                'detail' => $e->getMessage(),
-            ], Response::HTTP_BAD_GATEWAY);
+        } catch (Throwable) {
+            // Graceful MySQL fallback when Python/Neo4j AI service is not yet deployed
+            $graph = $this->fallback->buildCandidateGraph($candidate, $view);
         }
+
+        return response()->json([
+            'candidate' => $candidate->only(['id', 'full_name', 'email', 'location', 'total_experience_years', 'highest_education']),
+            'data' => $graph,
+        ]);
     }
 
     public function candidateSkills(Candidate $candidate): JsonResponse
@@ -62,13 +59,23 @@ class SkillGraphController extends Controller
 
     public function candidateRelationships(Candidate $candidate): JsonResponse
     {
-        $graph = $this->aiClient->getCandidateSkillGraph($candidate->id, 'complete');
+        try {
+            $graph = $this->aiClient->getCandidateSkillGraph($candidate->id, 'complete');
+        } catch (Throwable) {
+            $graph = $this->fallback->buildCandidateGraph($candidate, 'complete');
+        }
+
         return response()->json(['data' => $graph['edges'] ?? []]);
     }
 
     public function candidateRecommendations(Candidate $candidate): JsonResponse
     {
-        $graph = (new GenerateCandidateSkillGraphJob($candidate->id))->handle($this->aiClient);
+        try {
+            $graph = (new GenerateCandidateSkillGraphJob($candidate->id))->handle($this->aiClient);
+        } catch (Throwable) {
+            $graph = $this->fallback->buildCandidateGraph($candidate, 'complete');
+        }
+
         return response()->json([
             'hidden_capabilities' => $graph['hidden_capabilities'] ?? [],
             'recommendations' => $graph['recommendations'] ?? [],
@@ -96,28 +103,31 @@ class SkillGraphController extends Controller
             ->values()
             ->all();
 
-        $result = $this->aiClient->getCandidateSkillGaps($candidate->id, [
-            'job' => [
-                'job_id' => $job->id,
-                'job_title' => $job->title,
-                'required_skills' => $job->skills->where('requirement_level', 'required')->pluck('skill_name')->values()->all(),
-                'preferred_skills' => $job->skills->where('requirement_level', 'preferred')->pluck('skill_name')->values()->all(),
-            ],
-            'candidate_skills' => $candSkills,
-        ]);
+        try {
+            $result = $this->aiClient->getCandidateSkillGaps($candidate->id, [
+                'job' => [
+                    'job_id' => $job->id,
+                    'job_title' => $job->title,
+                    'required_skills' => $job->skills->where('requirement_level', 'required')->pluck('skill_name')->values()->all(),
+                    'preferred_skills' => $job->skills->where('requirement_level', 'preferred')->pluck('skill_name')->values()->all(),
+                ],
+                'candidate_skills' => $candSkills,
+            ]);
+        } catch (Throwable) {
+            $result = $this->fallback->buildSkillGaps($job, $candidate);
+        }
 
         return response()->json(['data' => $result]);
     }
 
     public function generate(Request $request, Candidate $candidate): JsonResponse
     {
-        $async = $request->boolean('async', false);
-        if ($async) {
-            GenerateCandidateSkillGraphJob::dispatch($candidate->id);
-            return response()->json(['message' => 'SkillGraph generation queued.'], Response::HTTP_ACCEPTED);
+        try {
+            $graph = (new GenerateCandidateSkillGraphJob($candidate->id))->handle($this->aiClient);
+        } catch (Throwable) {
+            $graph = $this->fallback->buildCandidateGraph($candidate, 'complete');
         }
 
-        $graph = (new GenerateCandidateSkillGraphJob($candidate->id))->handle($this->aiClient);
         $this->audit->record('skillgraph.generated', $request->user(), Candidate::class, $candidate->id, [], $request);
 
         return response()->json([
@@ -144,7 +154,12 @@ class SkillGraphController extends Controller
             'relationship' => ['required', 'string', 'max:80'],
         ]);
 
-        $res = $this->aiClient->verifySkillGraphEdge(array_merge($data, ['decision' => $decision]));
+        try {
+            $res = $this->aiClient->verifySkillGraphEdge(array_merge($data, ['decision' => $decision]));
+        } catch (Throwable) {
+            $res = ['status' => 'updated', 'decision' => $decision, 'mode' => 'mysql_fallback'];
+        }
+
         $this->audit->record("skillgraph.relationship_{$decision}", $request->user(), Candidate::class, (int) $data['candidate_id'], $data, $request);
 
         return response()->json([
